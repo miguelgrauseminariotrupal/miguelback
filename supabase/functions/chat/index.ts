@@ -952,7 +952,7 @@ function crearTools(
     description:
       "Lista las competencias (id_competencia, curso, codigo, descripcion) de " +
       "un nivel y año lectivo, limitadas a lo que el usuario puede ver; se puede " +
-      "filtrar por grado y por curso. Muéstralas TODAS, numeradas y agrupadas por " +
+      "filtrar por grado (SOLO si el usuario nombró el grado; si no, omite id_grado) y por curso. Muéstralas TODAS, numeradas y agrupadas por " +
       "curso (con curso y descripción, sin ids). Necesaria para el perfil profesor " +
       "y para el admin cuando quiere una competencia específica.",
     inputSchema: z.object({
@@ -1672,7 +1672,11 @@ Deno.serve(async (req) => {
             "indicador de todos los grados del nivel). Si el usuario ya indicó un nivel sin precisar grado " +
             "(ej. 'del nivel primaria', 'de toda primaria'), NO le preguntes el grado: asume TODOS los " +
             "grados de ese nivel (omite id_grado) y sigue con los demás filtros que falten. " +
-            "Solo muestra la lista de grados si pidió 'por grado' sin decir cuál. 3) CURSOS Y COMPETENCIAS (solo indicadores 1 y 2, nunca asistencia): pregunta " +
+            "Solo muestra la lista de grados si pidió 'por grado' sin decir cuál. NUNCA elijas ni asumas un " +
+            "grado por tu cuenta: id_grado solo se envía si el usuario nombró ese grado (en listar_competencias, " +
+            "listar_cursos_indicador, mostrar_grafico_indicador y exportar_*); en cualquier otro caso se omite " +
+            "y el indicador abarca todos los grados del nivel. En tu mensaje menciona solo el nivel, no un grado " +
+            "que el usuario no pidió. 3) CURSOS Y COMPETENCIAS (solo indicadores 1 y 2, nunca asistencia): pregunta " +
             "'1. Todos los cursos y competencias, 2. Un curso con todas sus competencias, 3. Un curso y " +
             "una competencia específica'. Opción 2: lista los cursos reales con listar_cursos_indicador y " +
             "usa id_curso. Opción 3: curso y luego sus competencias reales con listar_competencias " +
