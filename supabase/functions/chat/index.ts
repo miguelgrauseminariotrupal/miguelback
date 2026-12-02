@@ -278,11 +278,67 @@ function podarEstructura(estructura: Fila, permitidas: number[]): Fila {
   return { ...estructura, niveles };
 }
 
+type SeccionActiva = {
+  id_anio_lectivo: number;
+  id_nivel: number;
+  id_grado: number;
+  id_seccion: number;
+};
+
+// Lee del mensaje la sección que el front tiene seleccionada ("Contexto de la
+// interfaz") y la valida contra el alcance del usuario: nunca concede permisos.
+function leerSeccionActiva(
+  message: { parts: { type: string }[] },
+  alcance: AlcanceSecciones,
+): SeccionActiva | null {
+  if (alcance.todas) return null;
+  const texto = message.parts
+    .filter((p) => p.type === "text")
+    .map((p) => (p as unknown as { text: string }).text)
+    .join("\n");
+  const m = texto.match(/Sección asignada seleccionada del docente:\s*(\{[^\n]*?\})\./);
+  if (!m) return null;
+  try {
+    const d = JSON.parse(m[1]);
+    const sec = {
+      id_anio_lectivo: Number(d.id_anio_lectivo),
+      id_nivel: Number(d.id_nivel),
+      id_grado: Number(d.id_grado),
+      id_seccion: Number(d.id_seccion),
+    };
+    if (Object.values(sec).some((v) => !Number.isInteger(v))) return null;
+    return alcance.secciones.includes(sec.id_seccion) ? sec : null;
+  } catch {
+    return null;
+  }
+}
+
 function crearTools(
   authorization: string,
   alcance: AlcanceSecciones,
   ctx: ContextoAuth,
+  seccionActiva: SeccionActiva | null = null,
 ) {
+  const todosGradosSchema = z.boolean().nullish().describe(
+    "Perfil profesor: true SOLO si el usuario pide expresamente todos sus grados " +
+      "(ej. 'de todos mis grados'). Si no dice nada de grado, omitir.",
+  );
+
+  // Perfil profesor con sección seleccionada: si el modelo no indica nivel o
+  // grado, se asumen los de esa sección (sin volver a preguntarlos). Si pide
+  // "todos mis grados" no se filtra por grado: se usan todos los suyos del nivel.
+  // Sin sección activa, el alcance ya limita a sus grados (si tiene uno, es ese).
+  const conSeccion = <
+    T extends { id_nivel?: number | null; id_grado?: number | null; todos_mis_grados?: boolean | null },
+  >(i: T): T =>
+    seccionActiva
+      ? {
+        ...i,
+        id_nivel: i.id_nivel ?? seccionActiva.id_nivel,
+        id_grado: i.todos_mis_grados ? null : (i.id_grado ?? seccionActiva.id_grado),
+      }
+      : i;
+
   // Ids de grado (de un nivel) donde el profesor tiene secciones asignadas.
   const gradosDelProfesor = async (secciones: number[], idNivel: number) => {
     if (secciones.length === 0) return [] as number[];
@@ -896,9 +952,11 @@ function crearTools(
       id_anio_lectivo: z.number().int(),
       id_nivel: z.number().int(),
       id_grado: z.number().int().nullish(),
+      todos_mis_grados: todosGradosSchema,
       id_curso: z.number().int().nullish(),
     }),
-    execute: async ({ id_anio_lectivo: anioIn, id_nivel, id_grado, id_curso }) => {
+    execute: async (entrada) => {
+      const { id_anio_lectivo: anioIn, id_nivel, id_grado, id_curso } = conSeccion(entrada);
       const prep = await preparar("asistencia", { id_anio_lectivo: anioIn, id_nivel, bimestre: "todos" });
       if (prep.error) return prep;
       return {
@@ -931,13 +989,15 @@ function crearTools(
       id_anio_lectivo: z.number().int(),
       id_nivel: z.number().int().nullish(),
       id_grado: z.number().int().nullish(),
+      todos_mis_grados: todosGradosSchema,
       id_curso: z.number().int().nullish(),
       ids_competencia: competenciaSchema,
       bimestre: bimestreSchema,
       bimestres: z.array(z.number().int().min(1)).nullish()
         .describe("Solo 'evolucion': bimestres a comparar. Omitir = I, II y III (admin) o todos (profesor)"),
     }),
-    execute: async (input) => {
+    execute: async (entrada) => {
+      const input = conSeccion(entrada);
       const { indicador, id_grado, id_curso, bimestre } = input;
       const prep = await preparar(indicador, {
         id_anio_lectivo: input.id_anio_lectivo,
@@ -1141,13 +1201,15 @@ function crearTools(
       id_anio_lectivo: z.number().int(),
       id_nivel: z.number().int().nullish(),
       id_grado: z.number().int().nullish(),
+      todos_mis_grados: todosGradosSchema,
       id_curso: z.number().int().nullish(),
       ids_competencia: competenciaSchema,
       bimestre: bimestreSchema,
       expira: z.number().int().min(60).max(86400).nullish()
         .describe("Segundos de vigencia del enlace. Por defecto 3600"),
     }),
-    execute: async (input) => {
+    execute: async (entrada) => {
+      const input = conSeccion(entrada);
       const prep = await preparar("resumen", input);
       if (prep.error) return prep;
       return exportarNiveles("resumen", prep, {
@@ -1172,6 +1234,7 @@ function crearTools(
       id_anio_lectivo: z.number().int(),
       id_nivel: z.number().int().nullish(),
       id_grado: z.number().int().nullish(),
+      todos_mis_grados: todosGradosSchema,
       id_curso: z.number().int().nullish(),
       ids_competencia: competenciaSchema,
       bimestres: z.array(z.number().int().min(1)).nullish()
@@ -1179,7 +1242,8 @@ function crearTools(
       expira: z.number().int().min(60).max(86400).nullish()
         .describe("Segundos de vigencia del enlace. Por defecto 3600"),
     }),
-    execute: async (input) => {
+    execute: async (entrada) => {
+      const input = conSeccion(entrada);
       const prep = await preparar("evolucion", input);
       if (prep.error) return prep;
       return exportarNiveles("evolucion", prep, {
@@ -1203,11 +1267,13 @@ function crearTools(
       id_anio_lectivo: z.number().int(),
       id_nivel: z.number().int().nullish(),
       id_grado: z.number().int().nullish(),
+      todos_mis_grados: todosGradosSchema,
       bimestre: bimestreSchema,
       expira: z.number().int().min(60).max(86400).nullish()
         .describe("Segundos de vigencia del enlace. Por defecto 3600"),
     }),
-    execute: async (input) => {
+    execute: async (entrada) => {
+      const input = conSeccion(entrada);
       const prep = await preparar("asistencia", input);
       if (prep.error) return prep;
       return exportarNiveles("asistencia", prep, {
@@ -1662,7 +1728,7 @@ Deno.serve(async (req) => {
             "Si su primer mensaje ya es una solicitud de indicadores, atiéndela justo después del resumen."
           : ""),
       messages: convertToModelMessages(historial),
-      tools: crearTools(authorization, alcance, ctx),
+      tools: crearTools(authorization, alcance, ctx, leerSeccionActiva(message, alcance)),
       stopWhen: stepCountIs(8),
       onStepFinish: (step) => {
         log(`paso terminado (${ms()})`, {
