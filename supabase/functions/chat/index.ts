@@ -92,13 +92,34 @@ function textoDe(message: UIMessage): string {
     .trim();
 }
 
-function clasificarIndicador(herramientas: string[]) {
-  const notas = herramientas.some((h) =>
-    h === "obtener_notas_seccion" || h === "obtener_notas"
-  );
-  const asistencia = herramientas.some((h) =>
-    h === "obtener_asistencia" || h === "listar_asistencias"
-  );
+// Clasifica la respuesta por las herramientas (y su indicador) que usó:
+// notas = resumen/evolución de evaluación; asistencia = asistencia; ambas = integrado.
+function clasificarIndicador(
+  llamadas: { toolName: string; input?: unknown }[],
+) {
+  const NOTAS = [
+    "exportar_resumen_bimestre",
+    "exportar_evolucion_bimestre",
+    "listar_competencias",
+    "listar_cursos_indicador",
+    "obtener_notas_seccion",
+    "obtener_notas",
+  ];
+  const ASISTENCIA = [
+    "exportar_resumen_asistencia",
+    "obtener_asistencia",
+    "listar_asistencias",
+  ];
+  let notas = false;
+  let asistencia = false;
+  for (const c of llamadas) {
+    if (c.toolName === "mostrar_grafico_indicador") {
+      const ind = (c.input as { indicador?: string } | undefined)?.indicador;
+      if (ind === "asistencia") asistencia = true;
+      else notas = true;
+    } else if (NOTAS.includes(c.toolName)) notas = true;
+    else if (ASISTENCIA.includes(c.toolName)) asistencia = true;
+  }
   if (notas && asistencia) return "integrado";
   if (notas) return "notas";
   if (asistencia) return "asistencia";
@@ -891,7 +912,9 @@ function crearTools(
 
   mostrar_grafico_indicador: tool({
     description:
-      "Muestra GRÁFICOS en el chat de los indicadores académicos: " +
+      "Muestra GRÁFICOS en el chat de los indicadores académicos: indicador='asistencia' " +
+      "(pastel con cantidad y % de asistencias, tardanzas, justificaciones y faltas por grado y " +
+      "bimestre; exige bimestre 1-4 o 'todos', no lleva cursos ni competencias), " +
       "indicador='resumen' (pastel con cantidad y % de cada valor C/B/A/AD por grado y " +
       "bimestre) o indicador='evolucion' (líneas con el % por bimestre, por grado). Los " +
       "datos salen de la base, no los inventes. Si el resultado necesitaría MÁS DE 5 " +
@@ -904,7 +927,7 @@ function crearTools(
       "ids_competencia (1 a 3) y, en 'resumen', bimestre. Después comenta brevemente; no " +
       "repitas los datos en tablas.",
     inputSchema: z.object({
-      indicador: z.enum(["resumen", "evolucion"]),
+      indicador: z.enum(["resumen", "evolucion", "asistencia"]),
       id_anio_lectivo: z.number().int(),
       id_nivel: z.number().int().nullish(),
       id_grado: z.number().int().nullish(),
@@ -927,6 +950,73 @@ function crearTools(
       const idsComp: number[] | null = prep.idsComp;
       const numBim = numeroBimestre(bimestre);
       const selBim = bimestresEvolucion(input.bimestres);
+
+      // Asistencia: pastel por grado y bimestre (sin cursos ni competencias).
+      if (indicador === "asistencia") {
+        const pctA = (n: number, t: number) => (t ? Math.round((n / t) * 1000) / 10 : 0);
+        // deno-lint-ignore no-explicit-any
+        const graficosA: any[] = [];
+        const varios = prep.porNivel.length > 1;
+        for (const { nivel } of prep.porNivel) {
+          const { data, error } = await supabase.rpc("obtener_resumen_asistencia", {
+            p_id_anio_lectivo: prep.idAnio,
+            p_id_nivel: nivel.id_nivel,
+          });
+          if (error) return { error: error.message };
+          const idsG = alcance.todas ? null : await gradosDelProfesor(alcance.secciones, nivel.id_nivel);
+          const desc = new Map<string, string>(
+            // deno-lint-ignore no-explicit-any
+            ((data?.tipos ?? []) as any[]).map((t) => [String(t.codigo), String(t.descripcion)]),
+          );
+          // deno-lint-ignore no-explicit-any
+          for (const b of (data?.bimestres ?? []) as any[]) {
+            if (numBim != null && Number(b.numero) !== numBim) continue;
+            // deno-lint-ignore no-explicit-any
+            for (const g of (b.grados ?? []) as any[]) {
+              if (id_grado != null && Number(g.id_grado) !== id_grado) continue;
+              if (idsG && !idsG.includes(Number(g.id_grado))) continue;
+              const vals = (g.por_tipo ?? []) as { codigo: string; cantidad: number }[];
+              const t = vals.reduce((a, v) => a + Number(v.cantidad), 0);
+              if (t === 0) continue; // sin registros: no hay nada que graficar
+              graficosA.push({
+                tipo: "torta",
+                titulo: `Asistencia · ${varios ? `${g.grado} de ${nivel.nombre}` : g.grado} · ${b.nombre}`,
+                etiquetas: vals.map((v) => desc.get(String(v.codigo)) ?? String(v.codigo)),
+                series: [{
+                  nombre: "Cantidad",
+                  valores: vals.map((v) => Number(v.cantidad)),
+                  porcentajes: vals.map((v) => pctA(Number(v.cantidad), t)),
+                }],
+              });
+            }
+          }
+        }
+        if (graficosA.length === 0) {
+          return { error: "No hay registros de asistencia para esos filtros." };
+        }
+        if (graficosA.length > MAX_GRAFICOS_CHAT) {
+          const excel = await exportarNiveles("asistencia", prep, { idGrado: id_grado, bimestre: numBim });
+          return {
+            excel,
+            total_graficos: graficosA.length,
+            aviso: `El resultado requiere ${graficosA.length} gráficos (más de ${MAX_GRAFICOS_CHAT}): ` +
+              "se generó directamente el Excel. No digas que los mostraste en el chat.",
+          };
+        }
+        return {
+          indicador: "asistencia",
+          graficos: graficosA,
+          exportar: {
+            herramienta: "exportar_resumen_asistencia",
+            mensaje: "Exporta a Excel este indicador (asistencia): " +
+              `id_anio_lectivo=${prep.idAnio}` +
+              (input.id_nivel != null ? `, id_nivel=${input.id_nivel}` : " (todos los niveles)") +
+              (id_grado != null ? `, id_grado=${id_grado}` : "") +
+              (numBim != null ? `, bimestre=${numBim}` : ", bimestre=todos") +
+              ". Usa la herramienta de exportación con esos datos.",
+          },
+        };
+      }
       const pct = (n: number, t: number) => (t ? Math.round((n / t) * 1000) / 10 : 0);
       // deno-lint-ignore no-explicit-any
       const graficos: any[] = [];
@@ -1457,8 +1547,8 @@ Deno.serve(async (req) => {
         "(1) resumen de resultados de evaluación por bimestre (exportar_resumen_bimestre), " +
         "(2) evolución de notas entre bimestres (exportar_evolucion_bimestre) y " +
         "(3) resumen estadístico de asistencia por bimestre (exportar_resumen_asistencia). " +
-        "Los indicadores (1) y (2) también se pueden VER como gráficos en el chat con " +
-        "mostrar_grafico_indicador (indicador 'resumen' o 'evolucion'): cuando el usuario pida " +
+        "Los tres indicadores también se pueden VER como gráficos en el chat con " +
+        "mostrar_grafico_indicador (indicador 'resumen', 'evolucion' o 'asistencia'): cuando el usuario pida " +
         "ver, graficar o mostrar el indicador, llama a esa herramienta y NO exportes a Excel; " +
         "el usuario verá un botón 'Exportar a Excel' bajo el gráfico. Solo exporta a Excel " +
         "cuando lo pida explícitamente (o envíe el mensaje del botón). Si no aclara si lo " +
@@ -1517,7 +1607,7 @@ Deno.serve(async (req) => {
             "incompletas). Resumen y evolución se muestran como gráficos (hasta 5 en el chat); si " +
             "necesitan más de 5, la herramienta genera directamente el Excel y tú solo entregas el " +
             "enlace. Si el usuario pide Excel explícitamente, usa la herramienta de exportación. Asistencia " +
-            "es solo Excel. Si no hay datos, dilo y ofrece cambiar período o alcance. Si una herramienta " +
+            "también se muestra en gráficos (pastel por grado y bimestre). Si no hay datos, dilo y ofrece cambiar período o alcance. Si una herramienta " +
             "falla, dilo y permite reintentar. Presenta siempre las alternativas como listas numeradas, " +
             "sin ids internos, y explica brevemente qué filtros aplicaste."
           : " El usuario tiene perfil de profesor: SOLO puede generar indicadores con " +
@@ -1527,7 +1617,7 @@ Deno.serve(async (req) => {
             "alguno, pregúntalo): " +
             "(1) Resumen de resultados: necesita BIMESTRE (1, 2, 3, 4 o 'todos') y de 1 a 3 " +
             "COMPETENCIAS. (2) Evolución de notas: NO pide bimestre (compara todos los " +
-            "bimestres) pero necesita de 1 a 3 COMPETENCIAS. (3) Asistencia (solo Excel): " +
+            "bimestres) pero necesita de 1 a 3 COMPETENCIAS. (3) Asistencia (gráficos y Excel): " +
             "necesita BIMESTRE (1, 2, 3, 4 o 'todos'). No muestres ni exportes las competencias " +
             "de todos los cursos. " +
             "FORMATO AL PEDIR DATOS: nunca lo pidas en un párrafo corrido. Escribe una frase " +
@@ -1555,7 +1645,7 @@ Deno.serve(async (req) => {
             "**Indicadores académicos:**\n" +
             "1. Resumen de resultados de evaluación por bimestre (gráficos en el chat y Excel).\n" +
             "2. Evolución de notas entre bimestres (gráficos en el chat y Excel).\n" +
-            "3. Resumen estadístico de asistencia por nivel y bimestre (Excel).\n" +
+            "3. Resumen estadístico de asistencia por nivel y bimestre (gráficos en el chat y Excel).\n" +
             "Aclara que por ahora solo puedes ayudar con estos indicadores académicos." +
             (alcance.todas
               ? ""
@@ -1619,12 +1709,15 @@ Deno.serve(async (req) => {
           const herramientas = [
             ...new Set(steps.flatMap((s) => s.toolCalls.map((tc) => tc.toolName))),
           ];
+          const llamadas = steps.flatMap((s) =>
+            s.toolCalls.map((tc) => ({ toolName: tc.toolName, input: tc.input }))
+          );
 
           const { error: errMetricas } = await supabase
             .from("metricas_consulta")
             .insert({
             mensaje_id: responseMessage.id,
-            tipo_indicador: clasificarIndicador(herramientas),
+            tipo_indicador: clasificarIndicador(llamadas),
             herramientas,
             tokens_entrada: usage.inputTokens ?? null,
             tokens_salida: usage.outputTokens ?? null,
