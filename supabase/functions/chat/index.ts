@@ -84,6 +84,16 @@ function descr(e: unknown): string {
   }
 }
 
+// Identificador de 5 letras derivado del id de la conversación (igual que en el front).
+function codigoConversacion(id: string): string {
+  const hex = String(id).replace(/[^0-9a-f]/gi, "");
+  let code = "";
+  for (let i = 0; i < 5; i++) {
+    code += String.fromCharCode(97 + (parseInt(hex.slice(i * 2, i * 2 + 2) || "0", 16) % 26));
+  }
+  return code;
+}
+
 function textoDe(message: UIMessage): string {
   return message.parts
     .filter((p) => p.type === "text")
@@ -319,6 +329,7 @@ function crearTools(
   ctx: ContextoAuth,
   seccionActiva: SeccionActiva | null = null,
   pideExcel = true,
+  gradoMencionado = true,
 ) {
   // Por defecto el indicador se muestra en gráficos; el Excel solo si el usuario
   // lo pidió en su último mensaje (o usó el botón "Exportar a Excel").
@@ -337,14 +348,18 @@ function crearTools(
   // Sin sección activa, el alcance ya limita a sus grados (si tiene uno, es ese).
   const conSeccion = <
     T extends { id_nivel?: number | null; id_grado?: number | null; todos_mis_grados?: boolean | null },
-  >(i: T): T =>
-    seccionActiva
+  >(i: T): T => {
+    // Administrador/director: el grado solo vale si el usuario lo nombró en la conversación;
+    // si el modelo lo eligió por su cuenta se descarta (indicador de todos los grados).
+    if (alcance.todas) return gradoMencionado ? i : { ...i, id_grado: null };
+    return seccionActiva
       ? {
         ...i,
         id_nivel: i.id_nivel ?? seccionActiva.id_nivel,
         id_grado: i.todos_mis_grados ? null : (i.id_grado ?? seccionActiva.id_grado),
       }
       : i;
+  };
 
   // Ids de grado (de un nivel) donde el profesor tiene secciones asignadas.
   const gradosDelProfesor = async (secciones: number[], idNivel: number) => {
@@ -1458,7 +1473,11 @@ Deno.serve(async (req) => {
         {
           id: conversacionId,
           usuario_id: usuarioId,
-          titulo: textoDe(message).slice(0, 80) || "Nueva conversación",
+          titulo: textoDe(message).split("<!-- miguel-request-context:v1 -->")[0].trim().slice(0, 80)
+            ? `[${codigoConversacion(conversacionId)}] - ${
+              textoDe(message).split("<!-- miguel-request-context:v1 -->")[0].trim().slice(0, 80)
+            }`
+            : "Nueva conversación",
           modelo: MODELO,
         },
         { onConflict: "id", ignoreDuplicates: true },
@@ -1762,6 +1781,18 @@ Deno.serve(async (req) => {
         /excel|xlsx|exporta|descarga|planilla|hoja de c[aá]lculo/i.test(
           textoDe(message).split("<!-- miguel-request-context:v1 -->")[0],
         ),
+        // ¿El usuario habló de un grado? (mensajes suyos, o respondió a una pregunta por el grado)
+        [...historial.filter((m) => m.role === "user"), message]
+          .map((m) => textoDe(m).split("<!-- miguel-request-context:v1 -->")[0])
+          .some((t) =>
+            /\b(primer[oa]?|segund[oa]|tercer[oa]?|cuart[oa]|quint[oa]|sext[oa])\b(?!\s+(indicador|bimestre|reporte|per[ií]odo|trimestre))|\b([1-6]\s*(ro|do|er|to|vo|to|°|º)|grado|todos los grados)\b|[1-6]\s*[°º]/i
+              .test(t)
+          ) ||
+          // respuesta numérica a la lista de grados que mostró el asistente
+          (/^\s*\d+\s*$/.test(textoDe(message).split("<!-- miguel-request-context:v1 -->")[0]) &&
+            historial.filter((m) => m.role === "assistant").slice(-1).some((m) =>
+              /grados?/i.test(textoDe(m))
+            )),
       ),
       stopWhen: stepCountIs(8),
       onStepFinish: (step) => {
