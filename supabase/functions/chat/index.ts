@@ -318,7 +318,14 @@ function crearTools(
   alcance: AlcanceSecciones,
   ctx: ContextoAuth,
   seccionActiva: SeccionActiva | null = null,
+  pideExcel = true,
 ) {
+  // Por defecto el indicador se muestra en gráficos; el Excel solo si el usuario
+  // lo pidió en su último mensaje (o usó el botón "Exportar a Excel").
+  const sinExcelPedido = pideExcel ? null : {
+    error: "El usuario NO pidió Excel. Muestra el indicador en gráficos con " +
+      "mostrar_grafico_indicador (mismos filtros); bajo el gráfico verá el botón 'Exportar a Excel'.",
+  };
   const todosGradosSchema = z.boolean().nullish().describe(
     "Perfil profesor: true SOLO si el usuario pide expresamente todos sus grados " +
       "(ej. 'de todos mis grados'). Si no dice nada de grado, omitir.",
@@ -1209,6 +1216,7 @@ function crearTools(
         .describe("Segundos de vigencia del enlace. Por defecto 3600"),
     }),
     execute: async (entrada) => {
+      if (sinExcelPedido) return sinExcelPedido;
       const input = conSeccion(entrada);
       const prep = await preparar("resumen", input);
       if (prep.error) return prep;
@@ -1243,6 +1251,7 @@ function crearTools(
         .describe("Segundos de vigencia del enlace. Por defecto 3600"),
     }),
     execute: async (entrada) => {
+      if (sinExcelPedido) return sinExcelPedido;
       const input = conSeccion(entrada);
       const prep = await preparar("evolucion", input);
       if (prep.error) return prep;
@@ -1273,6 +1282,7 @@ function crearTools(
         .describe("Segundos de vigencia del enlace. Por defecto 3600"),
     }),
     execute: async (entrada) => {
+      if (sinExcelPedido) return sinExcelPedido;
       const input = conSeccion(entrada);
       const prep = await preparar("asistencia", input);
       if (prep.error) return prep;
@@ -1728,7 +1738,15 @@ Deno.serve(async (req) => {
             "Si su primer mensaje ya es una solicitud de indicadores, atiéndela justo después del resumen."
           : ""),
       messages: convertToModelMessages(historial),
-      tools: crearTools(authorization, alcance, ctx, leerSeccionActiva(message, alcance)),
+      tools: crearTools(
+        authorization,
+        alcance,
+        ctx,
+        leerSeccionActiva(message, alcance),
+        /excel|xlsx|exporta|descarga|planilla|hoja de c[aá]lculo/i.test(
+          textoDe(message).split("<!-- miguel-request-context:v1 -->")[0],
+        ),
+      ),
       stopWhen: stepCountIs(8),
       onStepFinish: (step) => {
         log(`paso terminado (${ms()})`, {
