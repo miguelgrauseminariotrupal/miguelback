@@ -1700,6 +1700,14 @@ Deno.serve(async (req) => {
             "corta y luego una lista de viñetas con solo lo que falte, por ejemplo:\n" +
             "Para preparar el resumen de resultados necesito:\n- El bimestre: 1, 2, 3, 4 o todos.\n" +
             "- Las competencias (hasta 3), de las disponibles:\n  1. Curso: descripción de la competencia\n  2. ...\n" +
+            "FORMATO DE LISTAS (obligatorio, siempre igual): deja una línea en blanco antes de la lista, " +
+            "escribe UN elemento por línea como lista numerada de Markdown ('1. texto'), sin " +
+            "poner varios elementos en un párrafo ni dos puntos de numeración en la misma línea. " +
+            "La numeración SIEMPRE empieza en 1 en cada mensaje y es consecutiva (1, 2, 3...); " +
+            "nunca uses el id interno ni continúes la numeración de otra lista o de otro curso. " +
+            "Si hay varios cursos, pon el nombre del curso como encabezado en negrita y numera " +
+            "de corrido (1..N) sin reiniciar entre cursos. Cuando el usuario responda con números, " +
+            "interprétalos según la lista de TU último mensaje. " +
             "LISTA COMPLETA: muestra TODAS las competencias que devuelva listar_competencias, sin " +
             "omitir, resumir ni elegir algunas como ejemplo, agrupadas por curso y numeradas " +
             "de corrido; nunca inventes ni completes con competencias que la herramienta no devolvió. " +
