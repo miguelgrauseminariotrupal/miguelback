@@ -1668,7 +1668,11 @@ Deno.serve(async (req) => {
             "General = omitir id_nivel (un Excel por nivel; no preguntes nivel, grado, curso ni competencia, " +
             "usa todos los cursos y competencias). Por nivel: si falta, muestra los niveles reales del año " +
             "(obtener_estructura_anio) numerados. Por grado: primero el nivel y luego los grados reales " +
-            "numerados. 3) CURSOS Y COMPETENCIAS (solo indicadores 1 y 2, nunca asistencia): pregunta " +
+            "numerados, y como ÚLTIMA opción de esa lista '<N>. Todos los grados de <nivel>' (omite id_grado: " +
+            "indicador de todos los grados del nivel). Si el usuario ya indicó un nivel sin precisar grado " +
+            "(ej. 'del nivel primaria', 'de toda primaria'), NO le preguntes el grado: asume TODOS los " +
+            "grados de ese nivel (omite id_grado) y sigue con los demás filtros que falten. " +
+            "Solo muestra la lista de grados si pidió 'por grado' sin decir cuál. 3) CURSOS Y COMPETENCIAS (solo indicadores 1 y 2, nunca asistencia): pregunta " +
             "'1. Todos los cursos y competencias, 2. Un curso con todas sus competencias, 3. Un curso y " +
             "una competencia específica'. Opción 2: lista los cursos reales con listar_cursos_indicador y " +
             "usa id_curso. Opción 3: curso y luego sus competencias reales con listar_competencias " +
